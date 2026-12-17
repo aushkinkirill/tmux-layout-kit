@@ -1,0 +1,9 @@
+name: standard
+description: Two-window workspace for shell work and logs
+windows:
+  - name: shell
+    panes: 2
+    layout: even-horizontal
+  - name: logs
+    panes: 1
+    layout: tiled
