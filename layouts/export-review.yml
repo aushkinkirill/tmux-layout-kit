@@ -1,0 +1,12 @@
+name: export-review
+description: CSV export review session with data and checks
+windows:
+  - name: data
+    panes: 2
+    layout: main-vertical
+  - name: checks
+    panes: 2
+    layout: tiled
+  - name: notes
+    panes: 1
+    layout: tiled

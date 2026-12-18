@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=../lib/layouts.sh
+source "$ROOT_DIR/lib/layouts.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: tmux-up [options]
+
+Create or rebuild a tmux session from a versioned layout.
+
+Options:
+  -l, --layout NAME     Layout name from layouts/ (default: standard)
+  -s, --session NAME    Session name (default: layout name)
+  -n, --dry-run         Print tmux commands without running them
+  -f, --force           Rebuild an existing session
+  -L, --socket NAME     Use a separate tmux socket
+      --list            List available layouts
+  -h, --help            Show this help
+  -V, --version         Show version
+USAGE
+}
+
+version() {
+  echo "tmux-up 0.1.0"
+}
+
+die() {
+  echo "tmux-up: $1" >&2
+  exit 2
+}
+
+layout="standard"
+session=""
+dry_run=0
+force=0
+socket_name=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -l|--layout)
+      [[ $# -ge 2 ]] || die "missing value for $1"
+      layout="$2"
+      shift 2
+      ;;
+    -s|--session)
+      [[ $# -ge 2 ]] || die "missing value for $1"
+      session="$2"
+      shift 2
+      ;;
+    -n|--dry-run)
+      dry_run=1
+      shift
+      ;;
+    -f|--force)
+      force=1
+      shift
+      ;;
+    -L|--socket)
+      [[ $# -ge 2 ]] || die "missing value for $1"
+      socket_name="$2"
+      shift 2
+      ;;
+    --list)
+      layout_list
+      exit 0
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -V|--version)
+      version
+      exit 0
+      ;;
+    *)
+      die "unknown argument: $1"
+      ;;
+  esac
+done
+
+if [[ -z "$session" ]]; then
+  session="$layout"
+fi
+
+file="$(layout_path "$layout")"
+if [[ ! -f "$file" ]]; then
+  die "layout not found: $layout"
+fi
+
+layout_validate "$file" || die "invalid layout: $layout"
+
+tmux_cmd=(tmux)
+if [[ -n "$socket_name" ]]; then
+  tmux_cmd+=(-L "$socket_name")
+fi
+
+run() {
+  if [[ "$dry_run" -eq 1 ]]; then
+    printf '%q ' "$@"
+    echo
+  else
+    "$@"
+  fi
+}
+
+if [[ "$dry_run" -eq 0 ]] && ! command -v tmux >/dev/null 2>&1; then
+  die "tmux is not installed"
+fi
+
+if [[ "$dry_run" -eq 0 ]] && "${tmux_cmd[@]}" has-session -t "$session" 2>/dev/null; then
+  if [[ "$force" -eq 1 ]]; then
+    run "${tmux_cmd[@]}" kill-session -t "$session"
+  else
+    echo "session already exists: $session"
+    echo "use --force to rebuild it"
+    exit 0
+  fi
+fi
+
+first=1
+while IFS='|' read -r window panes window_layout; do
+  [[ -n "$window" ]] || continue
+  if [[ "$first" -eq 1 ]]; then
+    run "${tmux_cmd[@]}" new-session -d -s "$session" -n "$window"
+    first=0
+  else
+    run "${tmux_cmd[@]}" new-window -t "$session" -n "$window"
+  fi
+  index=1
+  while [[ "$index" -lt "$panes" ]]; do
+    run "${tmux_cmd[@]}" split-window -t "$session:$window" -h
+    index=$((index + 1))
+  done
+  run "${tmux_cmd[@]}" select-layout -t "$session:$window" "$window_layout"
+done < <(layout_windows "$file")
+
+run "${tmux_cmd[@]}" select-window -t "$session:1"
+if [[ "$dry_run" -eq 0 ]]; then
+  echo "session ready: $session"
+  echo "attach with: tmux attach -t $session"
+fi
